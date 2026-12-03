@@ -1557,6 +1557,31 @@ namespace BetterJoyForCemu {
             return output;
         }
 
+        // When enabled, the virtual DualShock 4 report carries gyroscope and accelerometer
+        // data taken from the controller's IMU, so Steam Input can use motion controls.
+        // Toggled with the "Ds4Motion" application setting.
+        private static readonly bool ds4Motion =
+            string.Equals(ConfigurationManager.AppSettings["Ds4Motion"] ?? "true", "true", StringComparison.OrdinalIgnoreCase);
+
+        // DS4 hardware sensor ranges mapped onto a signed 16-bit value each:
+        // gyroscope: +-2000 deg/s, accelerometer: +-4 G.
+        private const float Ds4GyroCountsPerDegSec = 32767f / 2000f;
+        private const float Ds4AccelCountsPerG = 32767f / 4f;
+
+        private static short ToDs4GyroCounts(float degPerSec) {
+            return ClampToShort(degPerSec * Ds4GyroCountsPerDegSec);
+        }
+
+        private static short ToDs4AccelCounts(float g) {
+            return ClampToShort(g * Ds4AccelCountsPerG);
+        }
+
+        private static short ClampToShort(float value) {
+            if (value > short.MaxValue) return short.MaxValue;
+            if (value < short.MinValue) return short.MinValue;
+            return (short)value;
+        }
+
         public static OutputControllerDualShock4InputState MapToDualShock4Input(Joycon input) {
             var output = new OutputControllerDualShock4InputState();
 
@@ -1730,6 +1755,23 @@ namespace BetterJoyForCemu {
             // Output digital L2 / R2 in addition to analog L2 / R2
             output.trigger_left = output.trigger_left_value > 0 ? output.trigger_left = true : output.trigger_left = false;
             output.trigger_right = output.trigger_right_value > 0 ? output.trigger_right = true : output.trigger_right = false;
+            }
+
+            // Fill the DualShock 4's motion fields from the controller's IMU.
+            // Axis mapping validated against real Steam Input behaviour:
+            //   DS4 gyro  (pitch, yaw, roll) = (gyr_g.Y, gyr_g.Z, gyr_g.X)
+            //   DS4 accel (X, Y, Z)          = (acc_g.Y, acc_g.Z, acc_g.X)
+            if (ds4Motion) {
+                Vector3 gyro = input.GetGyro();
+                Vector3 accel = input.GetAccel();
+
+                output.gyro_x = ToDs4GyroCounts(gyro.Y);
+                output.gyro_y = ToDs4GyroCounts(gyro.Z);
+                output.gyro_z = ToDs4GyroCounts(gyro.X);
+
+                output.accel_x = ToDs4AccelCounts(accel.Y);
+                output.accel_y = ToDs4AccelCounts(accel.Z);
+                output.accel_z = ToDs4AccelCounts(accel.X);
             }
 
             return output;

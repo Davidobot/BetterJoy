@@ -45,6 +45,17 @@ namespace BetterJoyForCemu.Controller {
 		public byte trigger_left_value;
 		public byte trigger_right_value;
 
+		// IMU state, filled by MapToDualShock4Input when the Ds4Motion setting is enabled.
+		// DS4 gyro order: pitch / yaw / roll, in DS4 counts (~16.384 counts per deg/s).
+		public short gyro_x;
+		public short gyro_y;
+		public short gyro_z;
+
+		// DS4 accelerometer order: lateral / vertical / longitudinal, in DS4 counts (~8192 counts per 1G).
+		public short accel_x;
+		public short accel_y;
+		public short accel_z;
+
 		public bool IsEqual(OutputControllerDualShock4InputState other) {
 			bool buttons = triangle == other.triangle
 				&& circle == other.circle
@@ -70,7 +81,14 @@ namespace BetterJoyForCemu.Controller {
 			bool triggers = trigger_left_value == other.trigger_left_value
 				&& trigger_right_value == other.trigger_right_value;
 
-			return buttons && axis && triggers;
+			bool imu = gyro_x == other.gyro_x
+				&& gyro_y == other.gyro_y
+				&& gyro_z == other.gyro_z
+				&& accel_x == other.accel_x
+				&& accel_y == other.accel_y
+				&& accel_z == other.accel_z;
+
+			return buttons && axis && triggers && imu;
 		}
 	}
 
@@ -79,6 +97,12 @@ namespace BetterJoyForCemu.Controller {
 
 		private OutputControllerDualShock4InputState current_state;
 
+		// Raw HID input report (the 63 bytes following Report ID 0x01) submitted to
+		// ViGEmBus. It is built by hand so the motion sensor fields (offsets 12..23)
+		// can be filled; the typed SetButtonState/SetAxisValue API never touches them.
+		private readonly byte[] rawReport = new byte[63];
+		private byte reportSeq = 0;
+		private ushort sensorTimestamp = 0;
 
 		public delegate void DualShock4FeedbackReceivedEventHandler(DualShock4FeedbackReceivedEventArgs e);
 		public event DualShock4FeedbackReceivedEventHandler FeedbackReceived;
@@ -121,52 +145,90 @@ namespace BetterJoyForCemu.Controller {
 		}
 
 		private void DoUpdateInput(OutputControllerDualShock4InputState new_state) {
-			controller.SetButtonState(DualShock4Button.Triangle, new_state.triangle);
-			controller.SetButtonState(DualShock4Button.Circle, new_state.circle);
-			controller.SetButtonState(DualShock4Button.Cross, new_state.cross);
-			controller.SetButtonState(DualShock4Button.Square, new_state.square);
+			byte[] r = rawReport;
 
-			controller.SetButtonState(DualShock4Button.ShoulderLeft, new_state.shoulder_left);
-			controller.SetButtonState(DualShock4Button.ShoulderRight, new_state.shoulder_right);
+			// Sticks (0..255, 128 = centred)
+			r[0] = new_state.thumb_left_x;
+			r[1] = new_state.thumb_left_y;
+			r[2] = new_state.thumb_right_x;
+			r[3] = new_state.thumb_right_y;
 
-			controller.SetButtonState(DualShock4Button.TriggerLeft, new_state.trigger_left);
-			controller.SetButtonState(DualShock4Button.TriggerRight, new_state.trigger_right);
+			// Buttons: low nibble = D-Pad hat, then face buttons, shoulders, digital
+			// triggers, then system buttons in the high byte.
+			ushort buttons = DpadToHat(new_state.dPad);
+			if (new_state.square) buttons |= 0x0010;
+			if (new_state.cross) buttons |= 0x0020;
+			if (new_state.circle) buttons |= 0x0040;
+			if (new_state.triangle) buttons |= 0x0080;
+			if (new_state.shoulder_left) buttons |= 0x0100;
+			if (new_state.shoulder_right) buttons |= 0x0200;
+			if (new_state.trigger_left) buttons |= 0x0400;
+			if (new_state.trigger_right) buttons |= 0x0800;
+			if (new_state.share) buttons |= 0x1000;
+			if (new_state.options) buttons |= 0x2000;
+			if (new_state.thumb_left) buttons |= 0x4000;
+			if (new_state.thumb_right) buttons |= 0x8000;
+			r[4] = (byte)(buttons & 0xFF);
+			r[5] = (byte)((buttons >> 8) & 0xFF);
 
-			controller.SetButtonState(DualShock4Button.ThumbLeft, new_state.thumb_left);
-			controller.SetButtonState(DualShock4Button.ThumbRight, new_state.thumb_right);
+			// Special buttons (PS / touchpad click) plus the 6-bit report sequence counter.
+			reportSeq = (byte)((reportSeq + 1) & 0x3F);
+			r[6] = (byte)((reportSeq << 2)
+				| (new_state.ps ? 0x01 : 0)
+				| (new_state.touchpad ? 0x02 : 0));
 
-			controller.SetButtonState(DualShock4Button.Share, new_state.share);
-			controller.SetButtonState(DualShock4Button.Options, new_state.options);
-			controller.SetButtonState(DualShock4SpecialButton.Ps, new_state.ps);
-			controller.SetButtonState(DualShock4SpecialButton.Touchpad, new_state.touchpad);
+			// Analog triggers
+			r[7] = new_state.trigger_left_value;
+			r[8] = new_state.trigger_right_value;
 
-			controller.SetDPadDirection(MapDPadDirection(new_state.dPad));
+			// Motion sensor timestamp (wrapping 16-bit counter, ~160 ticks per report)
+			sensorTimestamp = (ushort)(sensorTimestamp + 160);
+			r[9] = (byte)(sensorTimestamp & 0xFF);
+			r[10] = (byte)((sensorTimestamp >> 8) & 0xFF);
 
-			controller.SetAxisValue(DualShock4Axis.LeftThumbX, new_state.thumb_left_x);
-			controller.SetAxisValue(DualShock4Axis.LeftThumbY, new_state.thumb_left_y);
-			controller.SetAxisValue(DualShock4Axis.RightThumbX, new_state.thumb_right_x);
-			controller.SetAxisValue(DualShock4Axis.RightThumbY, new_state.thumb_right_y);
+			// Gyroscope (pitch / yaw / roll) then accelerometer (lateral / vertical /
+			// longitudinal), 16-bit little-endian, exactly like a wired DualShock 4.
+			WriteInt16(r, 12, new_state.gyro_x);
+			WriteInt16(r, 14, new_state.gyro_y);
+			WriteInt16(r, 16, new_state.gyro_z);
+			WriteInt16(r, 18, new_state.accel_x);
+			WriteInt16(r, 20, new_state.accel_y);
+			WriteInt16(r, 22, new_state.accel_z);
 
-			controller.SetSliderValue(DualShock4Slider.LeftTrigger, new_state.trigger_left_value);
-			controller.SetSliderValue(DualShock4Slider.RightTrigger, new_state.trigger_right_value);
+			// Power status: 0x0B = fully charged, wired connection.
+			r[29] = 0x0B;
 
-			controller.SubmitReport();
+			// Touchpad: one packet with all fingers marked inactive (0x80) so Steam
+			// Input doesn't register ghost touches.
+			r[32] = 0x01;
+			r[34] = 0x80;
+			r[38] = 0x80;
+			r[43] = 0x80;
+			r[47] = 0x80;
+			r[52] = 0x80;
+			r[56] = 0x80;
+
+			controller.SubmitRawReport(r);
 
 			current_state = new_state;
 		}
 
-		private DualShock4DPadDirection MapDPadDirection(DpadDirection dPad) {
+		private static void WriteInt16(byte[] buffer, int offset, short value) {
+			buffer[offset] = (byte)(value & 0xFF);
+			buffer[offset + 1] = (byte)((value >> 8) & 0xFF);
+		}
+
+		private static ushort DpadToHat(DpadDirection dPad) {
 			switch (dPad) {
-				case DpadDirection.None: return DualShock4DPadDirection.None;
-				case DpadDirection.North: return DualShock4DPadDirection.North;
-				case DpadDirection.Northeast: return DualShock4DPadDirection.Northeast;
-				case DpadDirection.East: return DualShock4DPadDirection.East;
-				case DpadDirection.Southeast: return DualShock4DPadDirection.Southeast;
-				case DpadDirection.South: return DualShock4DPadDirection.South;
-				case DpadDirection.Southwest: return DualShock4DPadDirection.Southwest;
-				case DpadDirection.West: return DualShock4DPadDirection.West;
-				case DpadDirection.Northwest: return DualShock4DPadDirection.Northwest;
-				default: throw new NotImplementedException();
+				case DpadDirection.North: return 0;
+				case DpadDirection.Northeast: return 1;
+				case DpadDirection.East: return 2;
+				case DpadDirection.Southeast: return 3;
+				case DpadDirection.South: return 4;
+				case DpadDirection.Southwest: return 5;
+				case DpadDirection.West: return 6;
+				case DpadDirection.Northwest: return 7;
+				default: return 8; // None / released
 			}
 		}
 	}
