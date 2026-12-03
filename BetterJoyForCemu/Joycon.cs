@@ -1766,7 +1766,9 @@ namespace BetterJoyForCemu {
                 Vector3 accel = input.GetAccel();
 
                 output.gyro_x = ToDs4GyroCounts(gyro.Y);
-                output.gyro_y = ToDs4GyroCounts(gyro.Z);
+                // Yaw with inverted sign: Steam Input aims the opposite way otherwise
+                // (verified in-game: rotating the pad left moved the aim right).
+                output.gyro_y = ToDs4GyroCounts(-gyro.Z);
                 output.gyro_z = ToDs4GyroCounts(gyro.X);
 
                 output.accel_x = ToDs4AccelCounts(accel.Y);
