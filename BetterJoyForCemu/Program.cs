@@ -188,20 +188,27 @@ namespace BetterJoyForCemu {
                     }
                     // -------------------- //
 
-                    // Hide the physical controller via HidHide (if installed), so
-                    // applications only see the virtual controller. HidHide matches FULL
-                    // device instance paths and Bluetooth reconnections create new
-                    // instance ids, so this is re-applied on every attach.
-                    if (Program.useHidHide) {
-                        Controller.HidHideSupport.HideController(enumerate.path);
-                    }
-
                     IntPtr handle = HIDapi.hid_open_path(enumerate.path);
+                    if (handle == IntPtr.Zero && Program.useHidHide) {
+                        // A previous session may have left a stale hide entry; unhide
+                        // everything and retry the open once.
+                        Controller.HidHideSupport.ReleaseAll();
+                        handle = HIDapi.hid_open_path(enumerate.path);
+                    }
                     try {
                         HIDapi.hid_set_nonblocking(handle, 1);
                     } catch {
                         form.AppendTextBox("Unable to open path to device - are you using the correct (64 vs 32-bit) version for your PC?\r\n");
                         break;
+                    }
+
+                    // Hide the physical controller via HidHide (if installed), so
+                    // applications only see the virtual controller. Done AFTER the open:
+                    // HidHide matches FULL device instance paths (not prefixes), and
+                    // Bluetooth reconnections mint new instance ids, so this is
+                    // re-applied on every attach.
+                    if (Program.useHidHide && handle != IntPtr.Zero) {
+                        Controller.HidHideSupport.HideController(enumerate.path);
                     }
 
                     bool isPro = prod_id == product_pro;
@@ -373,8 +380,14 @@ namespace BetterJoyForCemu {
         static public bool useHIDG = Boolean.Parse(ConfigurationManager.AppSettings["UseHIDG"]);
 
         // Auto-hides the physical controllers through the HidHide driver while the app
-        // runs, so applications only see the virtual controller.
-        static public bool useHidHide = string.Equals(ConfigurationManager.AppSettings["HidHideIntegration"] ?? "true", "true", StringComparison.OrdinalIgnoreCase);
+        // runs, so applications only see the virtual controller. Only makes sense when
+        // a virtual controller exists to take its place: with both ShowAs* options off,
+        // BetterJoy is a pure motion server and the physical pad must stay visible for
+        // SDL-based applications.
+        static public bool useHidHide =
+            string.Equals(ConfigurationManager.AppSettings["HidHideIntegration"] ?? "true", "true", StringComparison.OrdinalIgnoreCase)
+            && (string.Equals(ConfigurationManager.AppSettings["ShowAsXInput"] ?? "false", "true", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(ConfigurationManager.AppSettings["ShowAsDS4"] ?? "false", "true", StringComparison.OrdinalIgnoreCase));
 
         public static List<SController> thirdPartyCons = new List<SController>();
 

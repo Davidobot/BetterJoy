@@ -1557,11 +1557,13 @@ namespace BetterJoyForCemu {
             return output;
         }
 
-        // When enabled, the virtual DualShock 4 report carries gyroscope and accelerometer
-        // data taken from the controller's IMU, so Steam Input can use motion controls.
-        // Toggled with the "Ds4Motion" application setting.
+        // When enabled AND the DS4 output is active, the virtual DualShock 4 report
+        // carries gyroscope and accelerometer data taken from the controller's IMU,
+        // so Steam Input can use motion controls. Without ShowAsDS4 there is no DS4
+        // report to fill, so Ds4Motion has nothing to do.
         private static readonly bool ds4Motion =
-            string.Equals(ConfigurationManager.AppSettings["Ds4Motion"] ?? "true", "true", StringComparison.OrdinalIgnoreCase);
+            string.Equals(ConfigurationManager.AppSettings["ShowAsDS4"] ?? "false", "true", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(ConfigurationManager.AppSettings["Ds4Motion"] ?? "true", "true", StringComparison.OrdinalIgnoreCase);
 
         // DS4 hardware sensor ranges mapped onto a signed 16-bit value each:
         // gyroscope: +-2000 deg/s, accelerometer: +-4 G.

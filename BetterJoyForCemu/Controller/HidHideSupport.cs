@@ -32,7 +32,9 @@ namespace BetterJoyForCemu.Controller {
 		}
 
 		// Activates cloaking, makes sure this process may still see the physical pad,
-		// and hides the freshly attached controller instance.
+		// and hides the freshly attached controller instance. Order matters: the
+		// allow-list entry must exist BEFORE the device gets hidden, and each step
+		// waits for completion so the sequence is deterministic.
 		public static void HideController(string hidapiPath) {
 			if (!Available) {
 				if (!warnedUnavailable) {
@@ -45,8 +47,8 @@ namespace BetterJoyForCemu.Controller {
 			string entry = EntryFromHidapiPath(hidapiPath);
 			if (entry == null) return;
 
-			Run("--cloak-on");
 			Run("--app-reg \"" + System.Reflection.Assembly.GetExecutingAssembly().Location + "\"");
+			Run("--cloak-on");
 			Run("--dev-hide \"" + entry + "\"");
 			hiddenEntries.Add(entry);
 			Program.form.console.AppendText("HidHide: physical controller hidden (" + entry + ")\r\n");
@@ -69,7 +71,9 @@ namespace BetterJoyForCemu.Controller {
 				psi.Arguments = arguments;
 				psi.UseShellExecute = false;
 				psi.CreateNoWindow = true;
-				Process.Start(psi);
+				using (Process p = Process.Start(psi)) {
+					p.WaitForExit(2000);
+				}
 			} catch (Exception e) {
 				Program.form.console.AppendText("HidHide: failed to run CLI - " + e.Message + "\r\n");
 			}
