@@ -1769,7 +1769,9 @@ namespace BetterJoyForCemu {
                 // Yaw with inverted sign: Steam Input aims the opposite way otherwise
                 // (verified in-game: rotating the pad left moved the aim right).
                 output.gyro_y = ToDs4GyroCounts(-gyro.Z);
-                output.gyro_z = ToDs4GyroCounts(gyro.X);
+                // Roll with inverted sign, A/B-verified against a real DualShock 4 in
+                // Steam's gyro calibration view (rolling the pad right is positive there).
+                output.gyro_z = ToDs4GyroCounts(-gyro.X);
 
                 output.accel_x = ToDs4AccelCounts(accel.Y);
                 output.accel_y = ToDs4AccelCounts(accel.Z);
