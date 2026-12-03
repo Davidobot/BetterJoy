@@ -98,10 +98,6 @@ namespace BetterJoyForCemu {
         private void MainForm_Load(object sender, EventArgs e) {
             Config.Init(caliData);
 
-            // Open the config panel by default (and as last left), so its existence
-            // is obvious instead of hidden behind a near-invisible arrow.
-            SetConfigOpen(ConfigurationManager.AppSettings["ConfigOpen"] != "0");
-
             Program.Start();
 
             passiveScanBox.Checked = Config.IntValue("ProgressiveScan") == 1;
@@ -279,31 +275,6 @@ namespace BetterJoyForCemu {
                     v.out_ds4.FeedbackReceived += v.Ds4_FeedbackReceived;
                 v.out_ds4.Connect();
             }
-        }
-
-        private void foldBtn_Click(object sender, EventArgs e) {
-            SetConfigOpen(!rightPanel.Visible);
-        }
-
-        private void SetConfigOpen(bool open) {
-            rightPanel.Visible = open;
-            foldBtn.Text = open
-                ? "C\r\no\r\nn\r\nf\r\ni\r\ng\r\n\r\n«"
-                : "C\r\no\r\nn\r\nf\r\ni\r\ng\r\n\r\n»";
-            // Ride the divider: to the left of the panel when open, at the form edge
-            // when closed, so the toggle is always visible and clickable.
-            foldBtn.Location = new Point(open ? rightPanel.Right + 2 : 274, foldBtn.Location.Y);
-
-            // Persist, so the panel opens the way the user last left it.
-            try {
-                var configFile = ConfigurationManager.OpenExeConfiguration(ConfigurationUserLevel.None);
-                var settings = configFile.AppSettings.Settings;
-                if (settings["ConfigOpen"] != null) {
-                    settings["ConfigOpen"].Value = open ? "1" : "0";
-                    configFile.Save(ConfigurationSaveMode.Modified);
-                    ConfigurationManager.RefreshSection(configFile.AppSettings.SectionInformation.Name);
-                }
-            } catch { }
         }
 
         private void cbBox_Changed(object sender, EventArgs e) {
