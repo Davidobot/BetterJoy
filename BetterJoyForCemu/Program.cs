@@ -188,6 +188,14 @@ namespace BetterJoyForCemu {
                     }
                     // -------------------- //
 
+                    // Hide the physical controller via HidHide (if installed), so
+                    // applications only see the virtual controller. HidHide matches FULL
+                    // device instance paths and Bluetooth reconnections create new
+                    // instance ids, so this is re-applied on every attach.
+                    if (Program.useHidHide) {
+                        Controller.HidHideSupport.HideController(enumerate.path);
+                    }
+
                     IntPtr handle = HIDapi.hid_open_path(enumerate.path);
                     try {
                         HIDapi.hid_set_nonblocking(handle, 1);
@@ -360,9 +368,13 @@ namespace BetterJoyForCemu {
         public static JoyconManager mgr;
         static string pid;
 
-        static MainForm form;
+        static internal MainForm form;
 
         static public bool useHIDG = Boolean.Parse(ConfigurationManager.AppSettings["UseHIDG"]);
+
+        // Auto-hides the physical controllers through the HidHide driver while the app
+        // runs, so applications only see the virtual controller.
+        static public bool useHidHide = string.Equals(ConfigurationManager.AppSettings["HidHideIntegration"] ?? "true", "true", StringComparison.OrdinalIgnoreCase);
 
         public static List<SController> thirdPartyCons = new List<SController>();
 
@@ -509,6 +521,10 @@ namespace BetterJoyForCemu {
                 try {
                     HttpWebResponse r1 = (HttpWebResponse)WebRequest.Create(@"http://localhost:26762/api/v1/hidguardian/affected/purge/").GetResponse();
                 } catch { }
+            }
+
+            if (useHidHide) {
+                Controller.HidHideSupport.ReleaseAll();
             }
 
             keyboard.Dispose(); mouse.Dispose();
